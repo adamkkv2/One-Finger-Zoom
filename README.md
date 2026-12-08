@@ -17,6 +17,7 @@ Tampermonkey checks that same address for updates, so a copy installed from it u
 - The `release` branch holds the latest published version. That's what installs and updates come from.
 - The `main` branch is where new versions are worked on. They only reach the `release` branch, and your phone, once they're published.
 - Every published version is a [release](https://github.com/adamkkv2/One-Finger-Zoom/releases) with its script file attached. What changed in each one is in the [changelog](CHANGELOG.md).
+- Releases are created automatically: when the `release` branch changes, a GitHub workflow makes a release for each new version.
 
 ## What it does
 
