@@ -1,0 +1,36 @@
+# One-Finger Zoom
+
+A Tampermonkey userscript for Vivaldi on Android that adds Firefox's one-finger zoom gesture to every web page.
+
+**How to use it:** double-tap, keep your finger down on the second tap, then drag. Drag down to zoom in and up to zoom out. Two-finger pinch keeps working as normal.
+
+## Install
+
+Open this link in Vivaldi with Tampermonkey installed:
+
+https://raw.githubusercontent.com/adamkkv2/One-Finger-Zoom/main/one-finger-zoom.user.js
+
+Tampermonkey checks that same address for updates, so a copy installed from it updates by itself.
+
+## What it does
+
+- Zooms around the spot you double-tapped, up to 10x, at the same speed as Firefox.
+- Works on sites that block zoom.
+- Works on direct image links opened in a tab, including zooming back out until the whole image fits.
+- Zooms over text boxes and search fields too, like Firefox.
+- Leaves maps, games and drawing areas alone, so they keep their own touch controls.
+- When you go Back or Forward inside a site (like X opening a post's reply box), keeps the zoom you have now, like Firefox.
+
+## Settings
+
+At the top of the script:
+
+- `ZOOM_SPEED`: 1 is Firefox's speed. 1.2 is 20% faster, 0.8 is 20% slower.
+- `DRAG_DOWN_ZOOMS_IN`: set to `false` to zoom in by dragging up instead.
+- `MAX_ZOOM`: the highest zoom, 10 at most.
+
+## Limits
+
+- A gesture that starts inside an embedded frame (an embedded video or map, some comment boxes) doesn't zoom.
+- Desktop-layout sites are left to Vivaldi's own zoom handling.
+- Zooming is slightly less smooth than built-in zoom, because a script can only place the zoomed view on whole page pixels.

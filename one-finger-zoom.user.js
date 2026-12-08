@@ -1,11 +1,14 @@
 // ==UserScript==
 // @name         One-Finger Zoom
 // @namespace    one-finger-zoom
-// @version      1.2.0
+// @version      1.2.1
 // @description  Double-tap, hold, then drag down/up to zoom in/out with one finger, like Firefox on Android.
 // @match        *://*/*
 // @run-at       document-start
 // @noframes
+// @homepageURL  https://github.com/adamkkv2/One-Finger-Zoom
+// @updateURL    https://raw.githubusercontent.com/adamkkv2/One-Finger-Zoom/main/one-finger-zoom.user.js
+// @downloadURL  https://raw.githubusercontent.com/adamkkv2/One-Finger-Zoom/main/one-finger-zoom.user.js
 // @grant        none
 // @icon         data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%232f80ed' stroke-width='2.4' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5'/%3E%3Cpath d='M15.5 15.5 21 21M10.5 7.5v6M7.5 10.5h6'/%3E%3C/svg%3E
 // ==/UserScript==
@@ -46,6 +49,16 @@
   function findTouch(list, id) {
     for (let i = 0; i < list.length; i++) if (list[i].identifier === id) return list[i];
     return null;
+  }
+
+  // Don't take over on things that handle their own gestures (maps, games, drawing apps).
+  // Text boxes and search fields zoom like the rest of the page, like Firefox.
+  function blockedTarget(el) {
+    for (let n = el; n && n.nodeType === 1; n = n.parentElement || (n.getRootNode && n.getRootNode().host)) {
+      const ta = getComputedStyle(n).touchAction;
+      if (ta && ta !== 'auto' && ta !== 'manipulation' && !ta.includes('pinch-zoom')) return true;
+    }
+    return false;
   }
 
   // ---------- Page zoom control (through the page's viewport tag) ----------
@@ -228,11 +241,17 @@
     const now = e.timeStamp;
 
     if (lastTap && now - lastTap.time < DOUBLE_TAP_MS &&
-        Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < DOUBLE_TAP_DIST) {
+        Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < DOUBLE_TAP_DIST &&
+        !blockedTarget(e.composedPath()[0] || e.target)) {
       st = { id: t.identifier, start: p, curY: p.y, zooming: false };
     }
     lastTap = null;
     down = (now - lastScroll > SCROLL_QUIET_MS) ? { time: now, x: p.x, y: p.y, moved: false } : null;
+  }
+
+  // If the page itself cancelled the touch, it's handling its own gestures. Back off.
+  function onStartLate(e) {
+    if (st && !st.zooming && e.defaultPrevented) st = null;
   }
 
   function onMove(e) {
@@ -278,6 +297,7 @@
 
   const opts = { capture: true, passive: false };
   window.addEventListener('touchstart', onStart, opts);
+  window.addEventListener('touchstart', onStartLate, { capture: false, passive: true });
   window.addEventListener('touchmove', onMove, opts);
   window.addEventListener('touchend', onEnd, opts);
   window.addEventListener('touchcancel', onEnd, opts);
