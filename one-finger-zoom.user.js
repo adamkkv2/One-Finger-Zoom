@@ -1,0 +1,259 @@
+// ==UserScript==
+// @name         One-Finger Zoom
+// @namespace    one-finger-zoom
+// @version      1.0.0
+// @description  Double-tap, hold, then drag down/up to zoom in/out with one finger, like Firefox on Android.
+// @match        *://*/*
+// @run-at       document-start
+// @noframes
+// @grant        none
+// @icon         data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%232f80ed' stroke-width='2.4' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5'/%3E%3Cpath d='M15.5 15.5 21 21M10.5 7.5v6M7.5 10.5h6'/%3E%3C/svg%3E
+// ==/UserScript==
+
+(() => {
+  'use strict';
+
+  // ===================== Settings (safe to change) =====================
+  const DRAG_PER_DOUBLE = 150;     // How far you drag (in screen points) to double or halve the zoom. Smaller = faster.
+  const DRAG_DOWN_ZOOMS_IN = true; // true = drag down to zoom in (like Firefox/Chrome). false = drag up to zoom in.
+  const MAX_ZOOM = 10;             // Highest zoom. 10 is the most the browser allows.
+  // =====================================================================
+
+  const DOUBLE_TAP_MS = 300;   // max gap between the first tap and the second touch
+  const DOUBLE_TAP_DIST = 50;  // max distance between the two taps (screen points)
+  const TAP_MAX_MS = 350;      // first touch must be a quick tap, not a long press
+  const TAP_SLOP = 12;         // first tap may wobble this much and still count as a tap
+  const START_DRAG = 6;        // movement needed on the second touch before zooming starts
+  const SCROLL_QUIET_MS = 150; // a tap that stops a moving scroll doesn't count as the first tap
+
+  let down = null;     // current touch, used to decide if it was a tap
+  let lastTap = null;  // the last quick tap
+  let st = null;       // active double-tap-hold gesture
+  let raf = 0;
+  let lastScroll = 0;
+
+  const vv = () => window.visualViewport;
+
+  // Finger position in screen points, measured from the top-left of the visible area.
+  // This stays correct while the zoom level changes.
+  function screenPos(t) {
+    const v = vv();
+    return { x: (t.clientX - v.offsetLeft) * v.scale, y: (t.clientY - v.offsetTop) * v.scale };
+  }
+
+  function findTouch(list, id) {
+    for (let i = 0; i < list.length; i++) if (list[i].identifier === id) return list[i];
+    return null;
+  }
+
+  // Don't take over on text fields, or on things that handle their own gestures (maps, games, drawing apps).
+  function blockedTarget(el) {
+    for (let n = el; n && n.nodeType === 1; n = n.parentElement || (n.getRootNode && n.getRootNode().host)) {
+      if (n.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(n.tagName)) return true;
+      const ta = getComputedStyle(n).touchAction;
+      if (ta && ta !== 'auto' && ta !== 'manipulation' && !ta.includes('pinch-zoom')) return true;
+    }
+    return false;
+  }
+
+  // ---------- Page zoom control (through the page's viewport tag) ----------
+
+  function parseViewport(content) {
+    const map = new Map();
+    for (const part of (content || '').split(/[,;]/)) {
+      const i = part.indexOf('=');
+      const key = (i < 0 ? part : part.slice(0, i)).trim().toLowerCase();
+      if (key) map.set(key, i < 0 ? '' : part.slice(i + 1).trim());
+    }
+    return map;
+  }
+
+  // Returns the viewport tag and its settings without the zoom-related parts,
+  // or null when this page should be left to the browser.
+  function prepare() {
+    const metas = document.querySelectorAll('meta[name="viewport" i]');
+    const meta = metas[metas.length - 1];
+    if (!meta) return null; // desktop-style page: the browser's own one-finger zoom works there
+
+    const map = parseViewport(meta.content);
+    const v = vv();
+    const layoutWidth = document.documentElement.clientWidth;
+    const screenWidth = v.width * v.scale;
+    const us = (map.get('user-scalable') || '').toLowerCase();
+    const minS = parseFloat(map.get('minimum-scale'));
+    const maxS = parseFloat(map.get('maximum-scale'));
+    const zoomBlocked = us === 'no' || us === '0' || (maxS > 0 && minS > 0 && maxS <= minS);
+    if (layoutWidth > screenWidth * 1.05 && !zoomBlocked && !meta.hasAttribute('data-ofz')) return null;
+
+    // Keep the page layout exactly as it is: if the tag has no width, pin the current one.
+    if (!map.has('width')) {
+      const init = parseFloat(map.get('initial-scale'));
+      map.set('width', Math.abs(init - 1) < 0.01 ? 'device-width' : String(layoutWidth));
+    }
+    ['initial-scale', 'minimum-scale', 'maximum-scale', 'user-scalable'].forEach(k => map.delete(k));
+    const base = [...map].map(([k, val]) => (val === '' ? k : `${k}=${val}`)).join(', ');
+    // Never zoom out past "page fits the screen width": going lower would make the page re-layout wider.
+    const fit = screenWidth / layoutWidth;
+    const minScale = Math.abs(fit - 1) < 0.002 ? 1 : Math.ceil(fit * 10000 + 1) / 10000;
+    return { meta, base, minScale };
+  }
+
+  function applyScale(s) {
+    const c = `${st.base}${st.base ? ', ' : ''}initial-scale=${s.toFixed(4)}, maximum-scale=${MAX_ZOOM}, user-scalable=yes`;
+    if (st.meta.content !== c) {
+      st.meta.setAttribute('data-ofz', '');
+      st.meta.content = c;
+    }
+    void document.documentElement.offsetWidth; // make the browser apply it now
+    return vv().scale;                           // the zoom the browser actually allowed
+  }
+
+  // Move the visible area so its top-left corner sits at (left, top) on the page.
+  function placeView(left, top) {
+    const mk = st.marker;
+    mk.style.setProperty('left', left + 'px', 'important');
+    mk.style.setProperty('top', top + 'px', 'important');
+    const r = mk.getBoundingClientRect();
+    const ax = r.left + window.scrollX, ay = r.top + window.scrollY;
+    if (Math.abs(ax - left) > 0.5 || Math.abs(ay - top) > 0.5) {
+      mk.style.setProperty('left', (2 * left - ax) + 'px', 'important');
+      mk.style.setProperty('top', (2 * top - ay) + 'px', 'important');
+    }
+    const de = document.documentElement;
+    let prev = null;
+    if (st.fixPadding) {
+      prev = [de.style.getPropertyValue('scroll-padding'), de.style.getPropertyPriority('scroll-padding')];
+      de.style.setProperty('scroll-padding', '0px', 'important');
+    }
+    mk.scrollIntoView({ block: 'start', inline: 'start', behavior: 'instant' });
+    if (prev) {
+      if (prev[0]) de.style.setProperty('scroll-padding', prev[0], prev[1]);
+      else de.style.removeProperty('scroll-padding');
+    }
+  }
+
+  // ---------- Gesture ----------
+
+  function beginZoom() {
+    const prep = prepare();
+    if (!prep) return false;
+    const v = vv();
+    st.meta = prep.meta;
+    st.base = prep.base;
+    st.minScale = prep.minScale;
+    st.scale = v.scale;
+    // Zoom around the spot where the second tap landed.
+    st.focusPage = { x: v.pageLeft + st.start.x / v.scale, y: v.pageTop + st.start.y / v.scale };
+    st.appliedY = st.start.y; // count the drag from where the finger landed
+
+    const cs = getComputedStyle(document.documentElement);
+    st.fixPadding = [cs.scrollPaddingTop, cs.scrollPaddingLeft].some(p => p && p !== 'auto' && p !== '0px');
+
+    const mk = document.createElement('one-finger-zoom-marker');
+    mk.style.cssText = 'display:block!important;position:absolute!important;margin:0!important;' +
+      'padding:0!important;border:0!important;width:1px!important;height:1px!important;' +
+      'transform:none!important;visibility:hidden!important;pointer-events:none!important;' +
+      'scroll-margin:0!important;left:0!important;top:0!important';
+    document.documentElement.appendChild(mk);
+    st.marker = mk;
+    st.zooming = true;
+    return true;
+  }
+
+  function frame() {
+    raf = 0;
+    if (!st || !st.zooming) return;
+    const dy = st.curY - st.appliedY;
+    if (!dy) return;
+    st.appliedY = st.curY;
+    const target = st.scale * Math.pow(2, (DRAG_DOWN_ZOOMS_IN ? dy : -dy) / DRAG_PER_DOUBLE);
+    st.scale = applyScale(Math.min(MAX_ZOOM, Math.max(st.minScale, target)));
+    placeView(st.focusPage.x - st.start.x / st.scale, st.focusPage.y - st.start.y / st.scale);
+  }
+
+  function endGesture() {
+    if (raf) { cancelAnimationFrame(raf); raf = 0; }
+    if (st && st.zooming) {
+      frame();
+      applyScale(Math.max(st.minScale, vv().scale)); // leave the tag matching the final zoom so it stays put
+      if (st.marker) st.marker.remove();
+    }
+    st = null;
+  }
+
+  function onStart(e) {
+    if (e.touches.length !== 1) {
+      if (st) endGesture();
+      down = null; lastTap = null;
+      return;
+    }
+    const t = e.touches[0];
+    const p = screenPos(t);
+    const now = e.timeStamp;
+
+    if (lastTap && now - lastTap.time < DOUBLE_TAP_MS &&
+        Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < DOUBLE_TAP_DIST &&
+        !blockedTarget(e.composedPath()[0] || e.target)) {
+      st = { id: t.identifier, start: p, curY: p.y, zooming: false };
+    }
+    lastTap = null;
+    down = (now - lastScroll > SCROLL_QUIET_MS) ? { time: now, x: p.x, y: p.y, moved: false } : null;
+  }
+
+  // If the page itself cancelled the touch, it's handling its own gestures. Back off.
+  function onStartLate(e) {
+    if (st && !st.zooming && e.defaultPrevented) st = null;
+  }
+
+  function onMove(e) {
+    if (!st) {
+      if (down && !down.moved && e.touches.length === 1) {
+        const p = screenPos(e.touches[0]);
+        if (Math.hypot(p.x - down.x, p.y - down.y) > TAP_SLOP) down.moved = true;
+      }
+      return;
+    }
+    if (e.touches.length !== 1) { endGesture(); return; } // second finger: hand over to normal pinch
+    const t = findTouch(e.touches, st.id);
+    if (!t) { endGesture(); return; }
+    if (e.cancelable) e.preventDefault(); // stop the page from scrolling while zooming
+    st.curY = screenPos(t).y;
+    if (!st.zooming) {
+      if (Math.abs(st.curY - st.start.y) < START_DRAG) return;
+      if (!beginZoom()) { st = null; return; }
+    }
+    if (!raf) raf = requestAnimationFrame(frame);
+  }
+
+  function onEnd(e) {
+    if (st) {
+      const wasZooming = st.zooming;
+      endGesture();
+      if (wasZooming && e.cancelable) e.preventDefault();
+      down = null; lastTap = null;
+      return;
+    }
+    if (down && !down.moved && e.touches.length === 0 && e.type === 'touchend' &&
+        e.timeStamp - down.time < TAP_MAX_MS) {
+      lastTap = { time: e.timeStamp, x: down.x, y: down.y };
+    }
+    down = null;
+  }
+
+  function onContextMenu(e) {
+    if (!st) return;
+    if (st.zooming) e.preventDefault(); // no long-press menu in the middle of a zoom
+    else st = null;                     // held still too long: let the long-press happen
+  }
+
+  const opts = { capture: true, passive: false };
+  window.addEventListener('touchstart', onStart, opts);
+  window.addEventListener('touchstart', onStartLate, { capture: false, passive: true });
+  window.addEventListener('touchmove', onMove, opts);
+  window.addEventListener('touchend', onEnd, opts);
+  window.addEventListener('touchcancel', onEnd, opts);
+  window.addEventListener('contextmenu', onContextMenu, true);
+  const markScroll = () => { lastScroll = performance.now(); };
+  document.addEventListener('scroll', markScroll, { capture: true, passive: true });
+  if (window.visualViewport) window.visualViewport.addEventListener('scroll', markScroll, { passive: true });
+})();
