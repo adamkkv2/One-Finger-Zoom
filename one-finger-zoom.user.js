@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         One-Finger Zoom
 // @namespace    one-finger-zoom
-// @version      1.1.2
+// @version      1.1.3
 // @description  Double-tap, hold, then drag down/up to zoom in/out with one finger, like Firefox on Android.
 // @match        *://*/*
 // @run-at       document-start
@@ -118,6 +118,18 @@
     return vv().scale;                           // the zoom the browser actually allowed
   }
 
+  // After the zoom ends, take the zoom number back out of the page's viewport tag. The browser keeps
+  // the current zoom, and the page goes back to its normal phone layout. Leaving a zoom-out number in
+  // the tag kept image tabs laid out wider than the screen, which made the browser treat them like
+  // desktop pages and switch on its own double-tap handling. That broke the next one-finger zoom.
+  function settle() {
+    const before = vv().scale;
+    st.meta.content = `${st.base}${st.base ? ', ' : ''}maximum-scale=${MAX_ZOOM}, user-scalable=yes`;
+    void document.documentElement.offsetWidth;
+    if (Math.abs(vv().scale / before - 1) > 0.01) applyScale(Math.max(st.minScale, before)); // fallback
+    return vv().scale;
+  }
+
   // Move the visible area so its top-left corner sits at (left, top) on the page.
   function placeView(left, top) {
     const mk = st.marker;
@@ -204,7 +216,10 @@
     if (raf) { cancelAnimationFrame(raf); raf = 0; }
     if (st && st.zooming) {
       frame();
-      if (st.wrote) applyScale(Math.max(st.minScale, vv().scale)); // leave the tag matching the final zoom
+      if (st.wrote) {
+        st.scale = settle();
+        placeView(st.focusPage.x - st.start.x / st.scale, st.focusPage.y - st.start.y / st.scale);
+      }
       if (st.marker) st.marker.remove();
     }
     st = null;
