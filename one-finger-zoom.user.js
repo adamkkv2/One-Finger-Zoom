@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         One-Finger Zoom
 // @namespace    one-finger-zoom
-// @version      1.1.1
+// @version      1.1.2
 // @description  Double-tap, hold, then drag down/up to zoom in/out with one finger, like Firefox on Android.
 // @match        *://*/*
 // @run-at       document-start
@@ -84,7 +84,10 @@
     const minS = parseFloat(map.get('minimum-scale'));
     const maxS = parseFloat(map.get('maximum-scale'));
     const zoomBlocked = us === 'no' || us === '0' || (maxS > 0 && minS > 0 && maxS <= minS);
-    if (layoutWidth > screenWidth * 1.05 && !zoomBlocked && !meta.hasAttribute('data-ofz')) return null;
+    const isImage = /^image\//i.test(document.contentType || ''); // a direct image link opened in a tab
+    if (layoutWidth > screenWidth * 1.05 && !zoomBlocked && !isImage && !meta.hasAttribute('data-ofz')) return null;
+    // Keep the page's own lowest zoom (image tabs use 0.1) so two-finger pinch can still zoom all the way out.
+    const keepMin = minS > 0 && minS <= 1 ? minS : 0;
 
     // Keep the page layout exactly as it is: if the tag has no width, pin the current one.
     if (!map.has('width')) {
@@ -92,9 +95,15 @@
       map.set('width', Math.abs(init - 1) < 0.01 ? 'device-width' : String(layoutWidth));
     }
     ['initial-scale', 'minimum-scale', 'maximum-scale', 'user-scalable'].forEach(k => map.delete(k));
+    if (keepMin) map.set('minimum-scale', String(keepMin));
     const base = [...map].map(([k, val]) => (val === '' ? k : `${k}=${val}`)).join(', ');
-    // Never zoom out past "page fits the screen width": going lower would make the page re-layout wider.
-    const fit = screenWidth / layoutWidth;
+    // Lowest zoom: on normal pages, "page fits the screen width" (going lower would re-layout the page wider).
+    // On image tabs, "whole image fits the screen width", like the tab opens.
+    let fit = screenWidth / layoutWidth;
+    if (isImage) {
+      const contentWidth = Math.max(layoutWidth, document.documentElement.scrollWidth);
+      fit = Math.max(screenWidth / contentWidth, keepMin || 0.1);
+    }
     const minScale = Math.abs(fit - 1) < 0.002 ? 1 : Math.ceil(fit * 10000 + 1) / 10000;
     return { meta, base, minScale };
   }
@@ -144,6 +153,8 @@
     st.minScale = prep.minScale;
     st.scale = v.scale;
     st.zoom = v.scale;      // smooth zoom value that follows your finger
+    st.floor = Math.min(st.minScale, v.scale); // if the page starts zoomed out further, don't jump in
+    st.wrote = false;
     st.prevFactor = 1;
     // Zoom around the spot where the second tap landed.
     st.focusPage = { x: v.pageLeft + st.start.x / v.scale, y: v.pageTop + st.start.y / v.scale };
@@ -176,10 +187,16 @@
     if (!st || !st.zooming || st.curY === st.lastY) return;
     st.lastY = st.curY;
     const factor = dragFactor(st.curY - st.originY);
-    st.zoom = Math.min(MAX_ZOOM, Math.max(st.minScale, st.zoom * factor / st.prevFactor));
+    st.zoom = Math.min(MAX_ZOOM, Math.max(st.floor, st.zoom * factor / st.prevFactor));
     st.prevFactor = factor;
-    st.scale = applyScale(st.zoom);
-    if (Math.abs(st.scale / st.zoom - 1) > 0.02) st.zoom = st.scale; // the browser set a tighter limit
+    let want = st.zoom;
+    if (want < st.minScale) {
+      if (!st.wrote) return; // still below the lowest zoom this script can set: leave the page as it is
+      want = st.minScale;
+    }
+    st.wrote = true;
+    st.scale = applyScale(want);
+    if (Math.abs(st.scale / want - 1) > 0.02) st.zoom = st.scale; // the browser set a tighter limit
     placeView(st.focusPage.x - st.start.x / st.scale, st.focusPage.y - st.start.y / st.scale);
   }
 
@@ -187,7 +204,7 @@
     if (raf) { cancelAnimationFrame(raf); raf = 0; }
     if (st && st.zooming) {
       frame();
-      applyScale(Math.max(st.minScale, vv().scale)); // leave the tag matching the final zoom so it stays put
+      if (st.wrote) applyScale(Math.max(st.minScale, vv().scale)); // leave the tag matching the final zoom
       if (st.marker) st.marker.remove();
     }
     st = null;
