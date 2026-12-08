@@ -20,7 +20,7 @@ Tampermonkey checks that same address for updates, so a copy installed from it u
 - Zooms over text boxes and search fields too, like Firefox.
 - Leaves maps, games and drawing areas alone, so they keep their own touch controls.
 - Once a zoom starts, the page is told the touch was cancelled, like Firefox does. So swipe gestures, such as X's swipe-to-close photo viewer, galleries and pull-to-refresh, don't react to the zoom drag.
-- When you go Back or Forward inside a site (like X opening a post's reply box), keeps the zoom you have now, like Firefox.
+- Resets to normal zoom when you navigate: going Back or Forward (including Back to a fully loaded page), and opening something new inside a site, like X opening a photo or the reply box. Address changes that don't add a history step, and changes after the "#" in the address, don't reset it.
 
 ## Settings
 

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         One-Finger Zoom
 // @namespace    one-finger-zoom
-// @version      1.2.2
+// @version      1.3.0
 // @description  Double-tap, hold, then drag down/up to zoom in/out with one finger, like Firefox on Android.
 // @match        *://*/*
 // @run-at       document-start
@@ -38,7 +38,6 @@
   let pointer = null;      // the page's pointer for the current finger: { id, target, x, y }
   let hidePointerId = null;
   let lastScroll = 0;
-  let lastScale = null; // zoom level just before a Back/Forward
 
   const vv = () => window.visualViewport;
 
@@ -226,7 +225,6 @@
       if (st.wrote) {
         st.scale = settle();
         placeView(st.focusPage.x - st.start.x / st.scale, st.focusPage.y - st.start.y / st.scale);
-        lastScale = st.scale;
       }
       if (st.marker) st.marker.remove();
     }
@@ -361,29 +359,54 @@
   window.addEventListener('contextmenu', onContextMenu, true);
   ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'].forEach(type =>
     window.addEventListener(type, onPointer, { capture: true, passive: true }));
-  // Back/Forward inside the same site (like X going from a post to the reply box and back):
-  // Vivaldi brings back the zoom that page had before. Firefox keeps the zoom you have now. Do it like Firefox.
-  if (window.visualViewport) {
-    window.visualViewport.addEventListener('resize', () => { lastScale = vv().scale; }, { passive: true });
+  // Reset to normal zoom when you navigate: opening something new inside a site (like X opening a
+  // photo or the reply box), and going Back or Forward. On a Back to a fully loaded page, Vivaldi
+  // brings back the old zoom by itself, so the script undoes that too.
+  // Ignored: address changes that don't add a history step (galleries, feeds updating the page
+  // number) and changes after the "#" in the address.
+  let resetUntil = 0;
+  function resetZoom() {
+    if (st || hideTouches) return;
+    const prep = prepare();
+    if (!prep) return;
+    const target = prep.minScale; // same zoom the page opens at: page width (or whole image) fits the screen
+    if (Math.abs(vv().scale / target - 1) < 0.01) return;
+    st = { meta: prep.meta, base: prep.base, minScale: prep.minScale };
+    applyScale(target);
+    settle();
+    st = null;
   }
-  window.addEventListener('popstate', () => {
-    const keep = lastScale || vv().scale;
-    let frames = 0;
-    const check = () => {
-      if (st) return; // you started zooming, leave it alone
-      if (Math.abs(vv().scale / keep - 1) > 0.01) {
-        const prep = prepare();
-        if (!prep || keep < prep.minScale - 0.001) return;
-        st = { meta: prep.meta, base: prep.base, minScale: prep.minScale };
-        applyScale(keep);
-        settle();
-        st = null;
-        lastScale = keep;
-      }
-      if (++frames < 15) requestAnimationFrame(check); // keep watching briefly in case it's re-applied
+  // Keep resetting for a short while, because the browser can bring the old zoom back a bit later.
+  // Stops as soon as you touch the screen.
+  function resetFor(ms) {
+    const running = performance.now() < resetUntil;
+    resetUntil = Math.max(resetUntil, performance.now() + ms);
+    if (running) return;
+    const tick = () => {
+      if (performance.now() > resetUntil) return;
+      resetZoom();
+      requestAnimationFrame(tick);
     };
-    requestAnimationFrame(check);
-  });
+    requestAnimationFrame(tick);
+  }
+  window.addEventListener('touchstart', e => { if (e.isTrusted) resetUntil = 0; }, { capture: true, passive: true });
+
+  if (window.navigation && window.navigation.addEventListener) {
+    window.navigation.addEventListener('navigate', e => {
+      if (!e.destination || !e.destination.sameDocument || e.hashChange) return;
+      if (e.navigationType === 'push' || e.navigationType === 'traverse') resetFor(400);
+    });
+  } else {
+    window.addEventListener('popstate', () => resetFor(400));
+  }
+
+  // Back/Forward to a fully loaded page.
+  const navEntry = performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
+  if (navEntry && navEntry.type === 'back_forward') {
+    resetFor(1500);
+    window.addEventListener('load', () => resetFor(1000), { once: true });
+  }
+  window.addEventListener('pageshow', e => { if (e.persisted) resetFor(1000); }); // instant Back from the page cache
 
   const markScroll = () => { lastScroll = performance.now(); };
   document.addEventListener('scroll', markScroll, { capture: true, passive: true });
