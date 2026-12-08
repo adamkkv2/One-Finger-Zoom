@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         One-Finger Zoom
 // @namespace    one-finger-zoom
-// @version      1.1.4
+// @version      1.2.0
 // @description  Double-tap, hold, then drag down/up to zoom in/out with one finger, like Firefox on Android.
 // @match        *://*/*
 // @run-at       document-start
@@ -46,16 +46,6 @@
   function findTouch(list, id) {
     for (let i = 0; i < list.length; i++) if (list[i].identifier === id) return list[i];
     return null;
-  }
-
-  // Don't take over on text fields, or on things that handle their own gestures (maps, games, drawing apps).
-  function blockedTarget(el) {
-    for (let n = el; n && n.nodeType === 1; n = n.parentElement || (n.getRootNode && n.getRootNode().host)) {
-      if (n.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(n.tagName)) return true;
-      const ta = getComputedStyle(n).touchAction;
-      if (ta && ta !== 'auto' && ta !== 'manipulation' && !ta.includes('pinch-zoom')) return true;
-    }
-    return false;
   }
 
   // ---------- Page zoom control (through the page's viewport tag) ----------
@@ -238,17 +228,11 @@
     const now = e.timeStamp;
 
     if (lastTap && now - lastTap.time < DOUBLE_TAP_MS &&
-        Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < DOUBLE_TAP_DIST &&
-        !blockedTarget(e.composedPath()[0] || e.target)) {
+        Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < DOUBLE_TAP_DIST) {
       st = { id: t.identifier, start: p, curY: p.y, zooming: false };
     }
     lastTap = null;
     down = (now - lastScroll > SCROLL_QUIET_MS) ? { time: now, x: p.x, y: p.y, moved: false } : null;
-  }
-
-  // If the page itself cancelled the touch, it's handling its own gestures. Back off.
-  function onStartLate(e) {
-    if (st && !st.zooming && e.defaultPrevented) st = null;
   }
 
   function onMove(e) {
@@ -294,7 +278,6 @@
 
   const opts = { capture: true, passive: false };
   window.addEventListener('touchstart', onStart, opts);
-  window.addEventListener('touchstart', onStartLate, { capture: false, passive: true });
   window.addEventListener('touchmove', onMove, opts);
   window.addEventListener('touchend', onEnd, opts);
   window.addEventListener('touchcancel', onEnd, opts);
