@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         One-Finger Zoom
 // @namespace    one-finger-zoom
-// @version      1.0.0
+// @version      1.1.0
 // @description  Double-tap, hold, then drag down/up to zoom in/out with one finger, like Firefox on Android.
 // @match        *://*/*
 // @run-at       document-start
@@ -14,7 +14,7 @@
   'use strict';
 
   // ===================== Settings (safe to change) =====================
-  const DRAG_PER_DOUBLE = 150;     // How far you drag (in screen points) to double or halve the zoom. Smaller = faster.
+  const ZOOM_SPEED = 1;            // 1 = same speed as Firefox. 1.2 = 20% faster, 0.8 = 20% slower.
   const DRAG_DOWN_ZOOMS_IN = true; // true = drag down to zoom in (like Firefox/Chrome). false = drag up to zoom in.
   const MAX_ZOOM = 10;             // Highest zoom. 10 is the most the browser allows.
   // =====================================================================
@@ -25,6 +25,7 @@
   const TAP_SLOP = 12;         // first tap may wobble this much and still count as a tap
   const START_DRAG = 6;        // movement needed on the second touch before zooming starts
   const SCROLL_QUIET_MS = 150; // a tap that stops a moving scroll doesn't count as the first tap
+  const FIREFOX_SPEED = 0.005; // Firefox: zoom = start zoom x (1 + 0.005 x drag distance in physical pixels)
 
   let down = null;     // current touch, used to decide if it was a tap
   let lastTap = null;  // the last quick tap
@@ -99,7 +100,7 @@
   }
 
   function applyScale(s) {
-    const c = `${st.base}${st.base ? ', ' : ''}initial-scale=${s.toFixed(4)}, maximum-scale=${MAX_ZOOM}, user-scalable=yes`;
+    const c = `${st.base}${st.base ? ', ' : ''}initial-scale=${s.toFixed(5)}, maximum-scale=${MAX_ZOOM}, user-scalable=yes`;
     if (st.meta.content !== c) {
       st.meta.setAttribute('data-ofz', '');
       st.meta.content = c;
@@ -110,6 +111,7 @@
 
   // Move the visible area so its top-left corner sits at (left, top) on the page.
   function placeView(left, top) {
+    left = Math.round(left); top = Math.round(top); // the browser can only place the view on whole page pixels
     const mk = st.marker;
     mk.style.setProperty('left', left + 'px', 'important');
     mk.style.setProperty('top', top + 'px', 'important');
@@ -142,9 +144,11 @@
     st.base = prep.base;
     st.minScale = prep.minScale;
     st.scale = v.scale;
+    st.zoom = v.scale;      // smooth zoom value that follows your finger
+    st.prevFactor = 1;
     // Zoom around the spot where the second tap landed.
     st.focusPage = { x: v.pageLeft + st.start.x / v.scale, y: v.pageTop + st.start.y / v.scale };
-    st.appliedY = st.start.y; // count the drag from where the finger landed
+    st.originY = st.curY; // like Firefox, measure the drag from where the zoom starts
 
     const cs = getComputedStyle(document.documentElement);
     st.fixPadding = [cs.scrollPaddingTop, cs.scrollPaddingLeft].some(p => p && p !== 'auto' && p !== '0px');
@@ -160,14 +164,36 @@
     return true;
   }
 
+  // Firefox's formula: drag distance in physical pixels sets the zoom relative to where the zoom started.
+  function dragFactor(dy) {
+    let px = dy * (window.devicePixelRatio || 1);
+    if (!DRAG_DOWN_ZOOMS_IN) px = -px;
+    const f = 1 + Math.abs(px) * FIREFOX_SPEED * ZOOM_SPEED;
+    return px < 0 ? 1 / f : f;
+  }
+
+  // Nudge the zoom by a tiny amount (under 2%, invisible) so the view's top edge lands on a whole
+  // page pixel. That keeps the spot under your finger from wobbling up and down.
+  function lockVertical(s) {
+    const fy = st.start.y;
+    if (fy < 120) return s;
+    const n = Math.round(st.focusPage.y - fy / s);
+    if (n <= 0) return s;
+    const s2 = fy / (st.focusPage.y - n);
+    if (s2 < st.minScale || s2 > MAX_ZOOM || Math.abs(s2 / s - 1) > 0.02) return s;
+    return s2;
+  }
+
   function frame() {
     raf = 0;
-    if (!st || !st.zooming) return;
-    const dy = st.curY - st.appliedY;
-    if (!dy) return;
-    st.appliedY = st.curY;
-    const target = st.scale * Math.pow(2, (DRAG_DOWN_ZOOMS_IN ? dy : -dy) / DRAG_PER_DOUBLE);
-    st.scale = applyScale(Math.min(MAX_ZOOM, Math.max(st.minScale, target)));
+    if (!st || !st.zooming || st.curY === st.lastY) return;
+    st.lastY = st.curY;
+    const factor = dragFactor(st.curY - st.originY);
+    st.zoom = Math.min(MAX_ZOOM, Math.max(st.minScale, st.zoom * factor / st.prevFactor));
+    st.prevFactor = factor;
+    const want = lockVertical(st.zoom);
+    st.scale = applyScale(want);
+    if (Math.abs(st.scale / want - 1) > 0.02) st.zoom = st.scale; // the browser set a tighter limit
     placeView(st.focusPage.x - st.start.x / st.scale, st.focusPage.y - st.start.y / st.scale);
   }
 
