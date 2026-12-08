@@ -1,14 +1,14 @@
 // ==UserScript==
 // @name         One-Finger Zoom
 // @namespace    one-finger-zoom
-// @version      1.3.0
+// @version      1.3.1
 // @description  Double-tap, hold, then drag down/up to zoom in/out with one finger, like Firefox on Android.
 // @match        *://*/*
 // @run-at       document-start
 // @noframes
 // @homepageURL  https://github.com/adamkkv2/One-Finger-Zoom
-// @updateURL    https://raw.githubusercontent.com/adamkkv2/One-Finger-Zoom/main/one-finger-zoom.user.js
-// @downloadURL  https://raw.githubusercontent.com/adamkkv2/One-Finger-Zoom/main/one-finger-zoom.user.js
+// @updateURL    https://raw.githubusercontent.com/adamkkv2/One-Finger-Zoom/release/one-finger-zoom.user.js
+// @downloadURL  https://raw.githubusercontent.com/adamkkv2/One-Finger-Zoom/release/one-finger-zoom.user.js
 // @grant        none
 // @icon         data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%232f80ed' stroke-width='2.4' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5'/%3E%3Cpath d='M15.5 15.5 21 21M10.5 7.5v6M7.5 10.5h6'/%3E%3C/svg%3E
 // ==/UserScript==

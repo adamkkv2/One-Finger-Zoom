@@ -8,9 +8,15 @@ A Tampermonkey userscript for Vivaldi on Android that adds Firefox's one-finger 
 
 Open this link in Vivaldi with Tampermonkey installed:
 
-https://raw.githubusercontent.com/adamkkv2/One-Finger-Zoom/main/one-finger-zoom.user.js
+https://raw.githubusercontent.com/adamkkv2/One-Finger-Zoom/release/one-finger-zoom.user.js
 
 Tampermonkey checks that same address for updates, so a copy installed from it updates by itself.
+
+## Versions
+
+- The `release` branch holds the latest published version. That's what installs and updates come from.
+- The `main` branch is where new versions are worked on. They only reach the `release` branch, and your phone, once they're published.
+- Every published version is a [release](https://github.com/adamkkv2/One-Finger-Zoom/releases) with its script file attached. What changed in each one is in the [changelog](CHANGELOG.md).
 
 ## What it does
 
