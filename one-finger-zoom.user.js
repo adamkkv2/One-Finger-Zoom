@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         One-Finger Zoom
 // @namespace    one-finger-zoom
-// @version      1.1.3
+// @version      1.1.4
 // @description  Double-tap, hold, then drag down/up to zoom in/out with one finger, like Firefox on Android.
 // @match        *://*/*
 // @run-at       document-start
@@ -32,6 +32,7 @@
   let st = null;       // active double-tap-hold gesture
   let raf = 0;
   let lastScroll = 0;
+  let lastScale = null; // zoom level just before a Back/Forward
 
   const vv = () => window.visualViewport;
 
@@ -219,6 +220,7 @@
       if (st.wrote) {
         st.scale = settle();
         placeView(st.focusPage.x - st.start.x / st.scale, st.focusPage.y - st.start.y / st.scale);
+        lastScale = st.scale;
       }
       if (st.marker) st.marker.remove();
     }
@@ -297,6 +299,30 @@
   window.addEventListener('touchend', onEnd, opts);
   window.addEventListener('touchcancel', onEnd, opts);
   window.addEventListener('contextmenu', onContextMenu, true);
+  // Back/Forward inside the same site (like X going from a post to the reply box and back):
+  // Vivaldi brings back the zoom that page had before. Firefox keeps the zoom you have now. Do it like Firefox.
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', () => { lastScale = vv().scale; }, { passive: true });
+  }
+  window.addEventListener('popstate', () => {
+    const keep = lastScale || vv().scale;
+    let frames = 0;
+    const check = () => {
+      if (st) return; // you started zooming, leave it alone
+      if (Math.abs(vv().scale / keep - 1) > 0.01) {
+        const prep = prepare();
+        if (!prep || keep < prep.minScale - 0.001) return;
+        st = { meta: prep.meta, base: prep.base, minScale: prep.minScale };
+        applyScale(keep);
+        settle();
+        st = null;
+        lastScale = keep;
+      }
+      if (++frames < 15) requestAnimationFrame(check); // keep watching briefly in case it's re-applied
+    };
+    requestAnimationFrame(check);
+  });
+
   const markScroll = () => { lastScroll = performance.now(); };
   document.addEventListener('scroll', markScroll, { capture: true, passive: true });
   if (window.visualViewport) window.visualViewport.addEventListener('scroll', markScroll, { passive: true });
