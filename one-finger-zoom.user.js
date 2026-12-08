@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         One-Finger Zoom
 // @namespace    one-finger-zoom
-// @version      1.1.0
+// @version      1.1.1
 // @description  Double-tap, hold, then drag down/up to zoom in/out with one finger, like Firefox on Android.
 // @match        *://*/*
 // @run-at       document-start
@@ -100,7 +100,7 @@
   }
 
   function applyScale(s) {
-    const c = `${st.base}${st.base ? ', ' : ''}initial-scale=${s.toFixed(5)}, maximum-scale=${MAX_ZOOM}, user-scalable=yes`;
+    const c = `${st.base}${st.base ? ', ' : ''}initial-scale=${s.toFixed(4)}, maximum-scale=${MAX_ZOOM}, user-scalable=yes`;
     if (st.meta.content !== c) {
       st.meta.setAttribute('data-ofz', '');
       st.meta.content = c;
@@ -111,7 +111,6 @@
 
   // Move the visible area so its top-left corner sits at (left, top) on the page.
   function placeView(left, top) {
-    left = Math.round(left); top = Math.round(top); // the browser can only place the view on whole page pixels
     const mk = st.marker;
     mk.style.setProperty('left', left + 'px', 'important');
     mk.style.setProperty('top', top + 'px', 'important');
@@ -172,18 +171,6 @@
     return px < 0 ? 1 / f : f;
   }
 
-  // Nudge the zoom by a tiny amount (under 2%, invisible) so the view's top edge lands on a whole
-  // page pixel. That keeps the spot under your finger from wobbling up and down.
-  function lockVertical(s) {
-    const fy = st.start.y;
-    if (fy < 120) return s;
-    const n = Math.round(st.focusPage.y - fy / s);
-    if (n <= 0) return s;
-    const s2 = fy / (st.focusPage.y - n);
-    if (s2 < st.minScale || s2 > MAX_ZOOM || Math.abs(s2 / s - 1) > 0.02) return s;
-    return s2;
-  }
-
   function frame() {
     raf = 0;
     if (!st || !st.zooming || st.curY === st.lastY) return;
@@ -191,9 +178,8 @@
     const factor = dragFactor(st.curY - st.originY);
     st.zoom = Math.min(MAX_ZOOM, Math.max(st.minScale, st.zoom * factor / st.prevFactor));
     st.prevFactor = factor;
-    const want = lockVertical(st.zoom);
-    st.scale = applyScale(want);
-    if (Math.abs(st.scale / want - 1) > 0.02) st.zoom = st.scale; // the browser set a tighter limit
+    st.scale = applyScale(st.zoom);
+    if (Math.abs(st.scale / st.zoom - 1) > 0.02) st.zoom = st.scale; // the browser set a tighter limit
     placeView(st.focusPage.x - st.start.x / st.scale, st.focusPage.y - st.start.y / st.scale);
   }
 
