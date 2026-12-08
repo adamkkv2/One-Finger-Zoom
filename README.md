@@ -19,6 +19,7 @@ Tampermonkey checks that same address for updates, so a copy installed from it u
 - Works on direct image links opened in a tab, including zooming back out until the whole image fits.
 - Zooms over text boxes and search fields too, like Firefox.
 - Leaves maps, games and drawing areas alone, so they keep their own touch controls.
+- Once a zoom starts, the page is told the touch was cancelled, like Firefox does. So swipe gestures, such as X's swipe-to-close photo viewer, galleries and pull-to-refresh, don't react to the zoom drag.
 - When you go Back or Forward inside a site (like X opening a post's reply box), keeps the zoom you have now, like Firefox.
 
 ## Settings

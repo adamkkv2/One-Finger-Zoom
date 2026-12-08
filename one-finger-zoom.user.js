@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         One-Finger Zoom
 // @namespace    one-finger-zoom
-// @version      1.2.1
+// @version      1.2.2
 // @description  Double-tap, hold, then drag down/up to zoom in/out with one finger, like Firefox on Android.
 // @match        *://*/*
 // @run-at       document-start
@@ -34,6 +34,9 @@
   let lastTap = null;  // the last quick tap
   let st = null;       // active double-tap-hold gesture
   let raf = 0;
+  let hideTouches = false; // after a zoom starts, the page doesn't see the rest of that touch
+  let pointer = null;      // the page's pointer for the current finger: { id, target, x, y }
+  let hidePointerId = null;
   let lastScroll = 0;
   let lastScale = null; // zoom level just before a Back/Forward
 
@@ -230,7 +233,51 @@
     st = null;
   }
 
+  // Like Firefox: once the zoom takes over, tell the page the touch was cancelled, then hide the
+  // rest of it. Otherwise the page still sees a swipe, and things like X's photo viewer
+  // (swipe to close), galleries and pull-to-refresh react to the zoom drag.
+  function cancelForPage(t) {
+    hideTouches = true;
+    try {
+      const target = st.target && st.target.isConnected ? st.target : document.documentElement;
+      target.dispatchEvent(new TouchEvent('touchcancel', {
+        bubbles: true, cancelable: false, composed: true,
+        touches: [], targetTouches: [], changedTouches: [t],
+      }));
+    } catch (err) { /* old browser without TouchEvent constructor */ }
+    if (pointer) {
+      hidePointerId = pointer.id;
+      try {
+        const target = pointer.target && pointer.target.isConnected ? pointer.target : document.documentElement;
+        target.dispatchEvent(new PointerEvent('pointercancel', {
+          bubbles: true, cancelable: false, composed: true, pointerId: pointer.id,
+          pointerType: 'touch', isPrimary: true, clientX: pointer.x, clientY: pointer.y,
+        }));
+      } catch (err) { /* ignore */ }
+    }
+  }
+
+  function onPointer(e) {
+    if (!e.isTrusted || e.pointerType !== 'touch') return;
+    if (hidePointerId !== null && e.pointerId === hidePointerId) {
+      e.stopImmediatePropagation();
+      if (e.type === 'pointerup' || e.type === 'pointercancel') hidePointerId = null;
+      return;
+    }
+    if (e.type === 'pointerdown' && e.isPrimary) hidePointerId = null; // a new first finger
+    if (e.type === 'pointerdown' || e.type === 'pointermove') {
+      pointer = { id: e.pointerId, target: e.composedPath()[0] || e.target, x: e.clientX, y: e.clientY };
+    } else if (pointer && pointer.id === e.pointerId) {
+      pointer = null;
+    }
+  }
+
   function onStart(e) {
+    if (!e.isTrusted) return;
+    if (hideTouches) {
+      if (e.touches.length > 1) { e.stopImmediatePropagation(); return; } // extra finger during a zoom
+      hideTouches = false; // a new first finger: the last touch ended even if we missed its end
+    }
     if (e.touches.length !== 1) {
       if (st) endGesture();
       down = null; lastTap = null;
@@ -243,7 +290,7 @@
     if (lastTap && now - lastTap.time < DOUBLE_TAP_MS &&
         Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < DOUBLE_TAP_DIST &&
         !blockedTarget(e.composedPath()[0] || e.target)) {
-      st = { id: t.identifier, start: p, curY: p.y, zooming: false };
+      st = { id: t.identifier, start: p, curY: p.y, zooming: false, target: e.composedPath()[0] || e.target };
     }
     lastTap = null;
     down = (now - lastScroll > SCROLL_QUIET_MS) ? { time: now, x: p.x, y: p.y, moved: false } : null;
@@ -251,10 +298,13 @@
 
   // If the page itself cancelled the touch, it's handling its own gestures. Back off.
   function onStartLate(e) {
+    if (!e.isTrusted) return;
     if (st && !st.zooming && e.defaultPrevented) st = null;
   }
 
   function onMove(e) {
+    if (!e.isTrusted) return;
+    if (hideTouches) e.stopImmediatePropagation();
     if (!st) {
       if (down && !down.moved && e.touches.length === 1) {
         const p = screenPos(e.touches[0]);
@@ -270,11 +320,18 @@
     if (!st.zooming) {
       if (Math.abs(st.curY - st.start.y) < START_DRAG) return;
       if (!beginZoom()) { st = null; return; }
+      cancelForPage(t);
+      e.stopImmediatePropagation();
     }
     if (!raf) raf = requestAnimationFrame(frame);
   }
 
   function onEnd(e) {
+    if (!e.isTrusted) return;
+    if (hideTouches) {
+      e.stopImmediatePropagation();
+      if (e.touches.length === 0) hideTouches = false;
+    }
     if (st) {
       const wasZooming = st.zooming;
       endGesture();
@@ -302,6 +359,8 @@
   window.addEventListener('touchend', onEnd, opts);
   window.addEventListener('touchcancel', onEnd, opts);
   window.addEventListener('contextmenu', onContextMenu, true);
+  ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'].forEach(type =>
+    window.addEventListener(type, onPointer, { capture: true, passive: true }));
   // Back/Forward inside the same site (like X going from a post to the reply box and back):
   // Vivaldi brings back the zoom that page had before. Firefox keeps the zoom you have now. Do it like Firefox.
   if (window.visualViewport) {
