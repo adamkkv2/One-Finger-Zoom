@@ -7,13 +7,18 @@
 #   - that commit's script, attached as one-finger-zoom-vX.Y.Z.user.js
 # The newest version is marked as the latest release.
 #
-# Runs when the release branch changes, or from the Actions tab with "Run workflow".
+# Every push to main is published straight away: the release branch is moved up to match main,
+# so Tampermonkey picks it up as an update, then the releases are created.
+# Also runs when the release branch is pushed directly, or from the Actions tab with "Run workflow".
+#
+# Note: GitHub doesn't let this workflow push changes to workflow files. A commit that edits a file
+# in .github/workflows has to be pushed to both main and release by hand.
 
 name: Create releases
 
 on:
   push:
-    branches: [release]
+    branches: [main, release]
   workflow_dispatch:
 
 permissions:
@@ -29,8 +34,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: release
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'release' || github.ref_name }}
           fetch-depth: 0
+
+      - name: Publish main to the release branch
+        if: github.event_name == 'push' && github.ref_name == 'main'
+        run: git push origin HEAD:refs/heads/release
 
       - name: Create missing releases
         env:
